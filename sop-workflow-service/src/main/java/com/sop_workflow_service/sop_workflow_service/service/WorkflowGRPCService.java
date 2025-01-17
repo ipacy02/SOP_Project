@@ -1,7 +1,6 @@
 package com.sop_workflow_service.sop_workflow_service.service;
 
 import com.sop_workflow_service.sop_workflow_service.dto.SopByStatusDto;
-import com.sop_workflow_service.sop_workflow_service.enums.SOPStatus;
 import com.sop_workflow_service.sop_workflow_service.model.Comment;
 import com.sop_workflow_service.sop_workflow_service.model.WorkflowStage;
 import io.grpc.stub.StreamObserver;

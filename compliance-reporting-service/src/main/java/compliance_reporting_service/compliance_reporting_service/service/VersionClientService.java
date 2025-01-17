@@ -12,7 +12,7 @@ public class VersionClientService {
     VersionServiceGrpc.VersionServiceBlockingStub versionServiceBlockingStub;
 
 
-    public GetSopVersionsResponse GetSopVersions(String sopId){
+    public GetSopVersionsResponse getSopVersions(String sopId){
         return versionServiceBlockingStub.getSopVersions(
                 GetSopVersionsRequest
                         .newBuilder()

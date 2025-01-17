@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package analyticsService;
+
+option java_multiple_files = true;
+
+service AnalyticsService {
+    rpc GetSopReads(GetSopReadsRequest) returns (GetSopReadsResponse);
+}
+
+message GetSopReadsRequest{
+    string sopId = 1;
+}
+
+message GetSopReadsResponse{
+    bool success = 1;
+    string sopId = 2;
+    int32 reads = 3;
+    string errorMessage = 4;
+}

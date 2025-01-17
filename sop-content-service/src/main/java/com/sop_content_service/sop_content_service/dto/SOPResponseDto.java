@@ -18,6 +18,7 @@ public class SOPResponseDto {
         private List<String> documentUrls;
         private String coverUrl;
         private String title;
+        private Integer reads;
         private String description;
         private String body;
         private String category;

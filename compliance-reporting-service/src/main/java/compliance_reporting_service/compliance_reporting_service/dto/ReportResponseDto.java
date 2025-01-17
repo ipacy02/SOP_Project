@@ -14,13 +14,16 @@ import java.util.List;
 @AllArgsConstructor
 public class ReportResponseDto {
     private String reportId;
+    private String sopId;
     private String title;
-    private int numberOfVersions;
-    private Date createdAt;    // Changed from LocalDateTime to Date
-    private Date updatedAt;    // Changed from LocalDateTime to Date
-    private int reads;
+    private String category;
     private String visibility;
-    private String author;
-    private String approver;
-    private List<String> reviewers;
+    private List<StageDto> reviewers;
+    private StageDto approver;
+    private StageDto author;
+    private List<SopVersionDto> versions;
+    private int reads;
+
+    private Date createdAt;
+    private Date updatedAt;
 }
