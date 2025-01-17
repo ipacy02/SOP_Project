@@ -52,7 +52,7 @@ class VersionClientServiceTest {
                 .thenReturn(mockResponse);
 
         // Act
-        GetSopVersionsResponse response = versionClientService.GetSopVersions(sopId);
+        GetSopVersionsResponse response = versionClientService.getSopVersions(sopId);
 
         // Assert
         assertEquals(true, response.getSuccess());
@@ -77,7 +77,7 @@ class VersionClientServiceTest {
                 .thenReturn(mockResponse);
 
         // Act
-        GetSopVersionsResponse response = versionClientService.GetSopVersions(sopId);
+        GetSopVersionsResponse response = versionClientService.getSopVersions(sopId);
 
         // Assert
         assertEquals(false, response.getSuccess());

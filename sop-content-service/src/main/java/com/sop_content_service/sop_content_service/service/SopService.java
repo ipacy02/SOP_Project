@@ -1,16 +1,13 @@
 package com.sop_content_service.sop_content_service.service;
 
+import analyticsService.GetSopReadsResponse;
 import com.amazonaws.services.s3.AmazonS3;
-import com.amazonaws.services.s3.model.PutObjectRequest;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.sop_content_service.sop_content_service.dto.*;
 import com.sop_content_service.sop_content_service.enums.ApprovalStatus;
 import com.sop_content_service.sop_content_service.enums.SOPStatus;
 import com.sop_content_service.sop_content_service.enums.Visibility;
-import com.sop_content_service.sop_content_service.exception.BadInputRequest;
-import com.sop_content_service.sop_content_service.exception.BadRequestException;
-import com.sop_content_service.sop_content_service.exception.SopNotFoundException;
-import com.sop_content_service.sop_content_service.exception.WorkflowServerException;
+import com.sop_content_service.sop_content_service.exception.*;
 import com.sop_content_service.sop_content_service.model.Sop;
 import com.sop_content_service.sop_content_service.repository.SopRepository;
 import com.sop_content_service.sop_content_service.util.DtoConverter;
@@ -28,12 +25,9 @@ import sopWorkflowService.GetWorkflowStageInfoResponse;
 import sopWorkflowService.IsSOPApprovedResponse;
 import userService.*;
 
-import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.text.ParseException;
 import java.text.SimpleDateFormat;
-import java.time.LocalDateTime;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -42,28 +36,26 @@ public class SopService {
 
     private static final Logger log = LoggerFactory.getLogger(SopService.class);
 
-    private final AmazonS3 s3Client;
     private final SopRepository sopRepository;
     private final KafkaTemplate<String, Object> kafkaTemplate;
     private final WorkflowClientService workflowClientService;
     private final UserInfoClientService userInfoClientService;
     private final VersionClientService versionClientService;
-
-    @Value("${aws.s3.bucket}")
-    private String bucketName;
+    private final AnalyticsClientService analyticsClientService;
+    private final FileManagementService fileManagementService;
 
     @Autowired
-    public SopService(AmazonS3 s3Client, SopRepository sopRepository, KafkaTemplate<String, Object> kafkaTemplate, WorkflowClientService workflowClientService, UserInfoClientService userInfoClientService, VersionClientService versionClientService) {
-        this.s3Client = s3Client;
+    public SopService(SopRepository sopRepository, KafkaTemplate<String, Object> kafkaTemplate, WorkflowClientService workflowClientService, UserInfoClientService userInfoClientService, VersionClientService versionClientService, AnalyticsClientService analyticsClientService, FileManagementService fileManagementService) {
         this.sopRepository = sopRepository;
         this.kafkaTemplate = kafkaTemplate;
         this.workflowClientService = workflowClientService;
         this.userInfoClientService = userInfoClientService;
         this.versionClientService = versionClientService;
+        this.analyticsClientService = analyticsClientService;
+        this.fileManagementService = fileManagementService;
     }
 
     public Sop addSopContent(String sopId,
-                             List<MultipartFile> documents,
                              MultipartFile coverImage,
                              @Valid SopContentDto sopContentDto,
                              UUID authorId) throws IOException {
@@ -85,20 +77,8 @@ public class SopService {
         existingSop.setStatus(sopContentDto.getStatus());
 
         if(coverImage != null && !coverImage.isEmpty()){
-            String coverUrl = uploadFileToS3(coverImage);
+            String coverUrl = fileManagementService.uploadFileToS3(coverImage);
             existingSop.setCoverUrl(coverUrl);
-        }
-
-
-        // Handle document upload
-        if (documents != null && !documents.isEmpty()) {
-            log.info("Uploading {} documents.", documents.size());
-            // Upload documents to S3 and retrieve their URLs
-            List<String> documentUrls = documents.stream()
-                    .map(this::uploadFileToS3)
-                    .toList();
-            existingSop.setDocumentUrls(documentUrls);
-            log.info("Uploaded document URLs: {}", documentUrls);
         }
 
         existingSop.setUpdatedAt(new Date());
@@ -156,7 +136,15 @@ public class SopService {
 
         SOPResponseDto sopResponse = mapSOPToSOPResponseDto(sop);
 
+        // if the sop is published get the reads from the analytics service
         if(SOPStatus.PUBLISHED.equals(sop.getStatus())){
+            GetSopReadsResponse reads = analyticsClientService.getSopReads(sopId);
+            if(!reads.getSuccess()){
+                log.error("Error fetching reads: {}", reads.getErrorMessage());
+            }
+            sopResponse.setReads(reads.getReads());
+
+            // kafka transfer object to add a read to the sop
             SOPDto sopDto = mapSOPToSOPDto(sop);
             kafkaTemplate.send("sop-read", sopDto);
         }
@@ -202,25 +190,6 @@ public class SopService {
         kafkaTemplate.send("sop-published", publishedSopDto);
 
         return mapSOPToSOPResponseDto(updatedSop);
-    }
-
-    private String uploadFileToS3(MultipartFile file) {
-        String fileName = "uploads/" + System.currentTimeMillis() + "_" + file.getOriginalFilename();
-        try (InputStream inputStream = new BufferedInputStream(file.getInputStream())) {
-            log.info("Uploading file to S3: {}", fileName);
-
-            PutObjectRequest putObjectRequest = new PutObjectRequest(bucketName, fileName, inputStream, null);
-            putObjectRequest.getRequestClientOptions().setReadLimit(10 * 1024 * 1024); // 10 MB
-
-            s3Client.putObject(putObjectRequest);
-            String fileUrl = s3Client.getUrl(bucketName, fileName).toString();
-
-            log.info("File successfully uploaded to S3. URL: {}", fileUrl);
-            return fileUrl;
-        } catch (IOException e) {
-            log.error("Failed to upload file to S3: {}", fileName, e);
-            throw new RuntimeException("Failed to upload file to S3: " + fileName, e);
-        }
     }
 
 
@@ -416,8 +385,7 @@ public class SopService {
         try {
             return new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy").parse(dateStr);
         } catch (ParseException e) {
-            // Handle the exception, e.g., log it or rethrow it as a runtime exception
-            throw new RuntimeException("Failed to parse date: " + dateStr, e);
+            throw new CustomException("Failed to parse date: " + dateStr);
         }
     }
 

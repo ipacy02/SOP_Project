@@ -37,14 +37,13 @@ public class SopCreationController {
     @PutMapping(value = "/{sopId}/create", consumes = { "multipart/form-data" })
     public ResponseEntity<ApiResponse<Sop>> updateSop(
             @PathVariable String sopId,
-            @RequestPart(value = "documents", required = false) List<MultipartFile> documents,
             @RequestPart(value = "coverImage", required = false) MultipartFile coverImage,
             @Valid @RequestPart("sopContent") SopContentDto sopContentDto,
             HttpServletRequest request) throws IOException {
 
         String userId = request.getHeader("X-User-Id");
 
-        Sop updatedSop = sopService.addSopContent(sopId, documents, coverImage, sopContentDto, UUID.fromString(userId));
+        Sop updatedSop = sopService.addSopContent(sopId, coverImage, sopContentDto, UUID.fromString(userId));
         ApiResponse<Sop> response = new ApiResponse<>("SOP content added successfully", updatedSop);
         return ResponseEntity.status(HttpStatus.OK).body(response);
     }

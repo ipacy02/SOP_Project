@@ -22,4 +22,5 @@ message GetSopVersionsResponse {
 message SopVersion {
   float versionNumber = 1;
   bool currentVersion = 2;
+  string createdAt = 3;
 }

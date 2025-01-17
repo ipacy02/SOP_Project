@@ -1,14 +1,13 @@
 package compliance_reporting_service.compliance_reporting_service.service;
 
+import analyticsService.GetSopReadsResponse;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import compliance_reporting_service.compliance_reporting_service.dto.ReportDto;
-import compliance_reporting_service.compliance_reporting_service.dto.ReportResponseDto;
-import compliance_reporting_service.compliance_reporting_service.dto.SOPDto;
+import com.sop_content_service.sop_content_service.exception.CustomException;
+import compliance_reporting_service.compliance_reporting_service.dto.*;
 import compliance_reporting_service.compliance_reporting_service.model.SOPReport;
 import compliance_reporting_service.compliance_reporting_service.repository.SOPReportRepository;
-import lombok.extern.slf4j.Slf4j;
 import org.bson.types.ObjectId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,13 +15,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
 import sopVersionService.GetSopVersionsResponse;
+import sopVersionService.SopVersion;
+import sopWorkflowService.Comments;
+import sopWorkflowService.GetWorkflowStageInfoResponse;
 import userService.getUserInfoResponse;
 
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.UUID;
-import org.springframework.retry.annotation.Retryable;
-import org.springframework.retry.annotation.Backoff;
 
 @Service
 public class SOPReportService {
@@ -34,15 +37,19 @@ public class SOPReportService {
     private final SOPReportRepository repository;
     private final VersionClientService versionClientService;
     private final UserInfoClientService userInfoClientService;
+    private final WorkflowStageClientService workflowStageClientService;
+    private final AnalyticsClientService analyticsClientService;
     private final ObjectMapper objectMapper;
 
     @Autowired
     public SOPReportService(SOPReportRepository repository,
                             VersionClientService versionClientService,
-                            UserInfoClientService userInfoClientService) {
+                            UserInfoClientService userInfoClientService, WorkflowStageClientService workflowStageClientService, AnalyticsClientService analyticsClientService) {
         this.repository = repository;
         this.versionClientService = versionClientService;
         this.userInfoClientService = userInfoClientService;
+        this.workflowStageClientService = workflowStageClientService;
+        this.analyticsClientService = analyticsClientService;
         this.objectMapper = new ObjectMapper()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
     }
@@ -51,7 +58,7 @@ public class SOPReportService {
             topics = "sop-created",
             groupId = "compliance-reporting-service"
     )
-    public void ReportCreatedListener(String data) {
+    public void reportCreatedListener(String data) {
         log.info("Received SOP created event: {}", data);
         try {
             SOPDto sopDto = objectMapper.readValue(data, SOPDto.class);
@@ -92,6 +99,7 @@ public class SOPReportService {
         sopReport.setTitle(sopDto.getTitle() != null ? sopDto.getTitle().trim() : "Untitled SOP");
         sopReport.setVisibility(sopDto.getVisibility());
         sopReport.setCreatedAt(sopDto.getCreatedAt());
+        sopReport.setCategory(sopDto.getCategory());
         sopReport.setUpdatedAt(sopDto.getUpdatedAt());
         sopReport.setAuthorId(sopDto.getAuthorId());
         sopReport.setReviewers(sopDto.getReviewers() != null ? sopDto.getReviewers() : new ArrayList<>());
@@ -99,94 +107,149 @@ public class SOPReportService {
         return sopReport;
     }
 
-    public List<ReportResponseDto> findAll() {
-        List<SOPReport> sopReports = repository.findAll();
-        List<ReportResponseDto> reportResponseDtos = new ArrayList<>();
+    public List<ReportDto> findAll() {
+        List<SOPReport> sopReports = repository.findAllByOrderByCreatedAtDesc();
+        List<ReportDto> reportResponseDtos = new ArrayList<>();
 
         for (SOPReport report : sopReports) {
-            try {
-                reportResponseDtos.add(mapReportToReportResponseDTO(report));
-            } catch (Exception e) {
-                log.error("Error mapping report {}: {}", report.getId(), e.getMessage());
-            }
+                reportResponseDtos.add(mapReportToReportDto(report));
+
         }
 
         return reportResponseDtos;
     }
 
-    public SOPReport findReportById(String reportId) {
-        return repository.findById(reportId)
-                .orElseThrow(() -> new RuntimeException("Report not found with id: " + reportId));
+    public ReportResponseDto getReportById(String reportId) {
+        SOPReport sopReport = repository.findById(reportId)
+                .orElseThrow(() -> new RuntimeException("Report not found: " + reportId));
+
+        return mapReportToReportResponseDTO(sopReport);
     }
 
-    @Retryable(
-            value = { Exception.class },
-            maxAttempts = MAX_RETRY_ATTEMPTS,
-            backoff = @Backoff(delay = RETRY_DELAY_MS)
-    )
     public ReportResponseDto mapReportToReportResponseDTO(SOPReport sopReport) {
-        // Default values
-        String authorName = "Unknown";
-        String approverName = "Unknown";
-        List<String> reviewersInfo = new ArrayList<>();
-        int versionsCount = 0;
+        try {
 
-        // Get versions info
-        if (sopReport.getSopId() != null) {
-            GetSopVersionsResponse versionsResponse = versionClientService.GetSopVersions(sopReport.getSopId());
-            if (versionsResponse != null && versionsResponse.getSuccess()) {
-                versionsCount = versionsResponse.getVersionsCount();
-            } else {
-                log.warn("Could not fetch versions for SOP: {}", sopReport.getSopId());
-            }
-        }
-
-        // Get author info
-        if (sopReport.getAuthorId() != null) {
-            getUserInfoResponse authorInfo = userInfoClientService.getUserInfo(sopReport.getAuthorId().toString());
-            if (authorInfo != null && authorInfo.getSuccess()) {
-                authorName = authorInfo.getName();
-            }
-        }
-
-        // Get approver info
-        if (sopReport.getApproverId() != null) {
-            getUserInfoResponse approverInfo = userInfoClientService.getUserInfo(sopReport.getApproverId().toString());
-            if (approverInfo != null && approverInfo.getSuccess()) {
-                approverName = approverInfo.getName();
-            }
-        }
-
-        // Get reviewers info
-        if (sopReport.getReviewers() != null) {
+            StageDto authorDto = generateStageDto(sopReport.getAuthorId(), sopReport.getSopId());
+            StageDto approverDto = generateStageDto(sopReport.getApproverId(), sopReport.getSopId());
+            List<StageDto> reviewersDto = new ArrayList<>();
             for (UUID reviewerId : sopReport.getReviewers()) {
-                if (reviewerId != null) {
-                    try {
-                        getUserInfoResponse reviewerInfo = userInfoClientService.getUserInfo(reviewerId.toString());
-                        String reviewerName = (reviewerInfo != null && reviewerInfo.getSuccess())
-                                ? reviewerInfo.getName()
-                                : "Unknown Reviewer";
-                        reviewersInfo.add(reviewerName);
-                    } catch (Exception e) {
-                        log.error("Error fetching reviewer info for {}: {}", reviewerId, e.getMessage());
-                        reviewersInfo.add("Unknown Reviewer");
-                    }
-                }
+                reviewersDto.add(generateStageDto(reviewerId, sopReport.getSopId()));
             }
+
+           List<SopVersionDto> versions = getSopVersions(sopReport.getSopId());
+
+            GetSopReadsResponse reads = analyticsClientService.getSopReads(sopReport.getSopId());
+
+            if(!reads.getSuccess()){
+                log.error("Error getting reads for sop {}", sopReport.getSopId());
+            }
+
+            return ReportResponseDto.builder()
+                    .reportId(sopReport.getId())
+                    .sopId(sopReport.getSopId())
+                    .title(sopReport.getTitle())
+                    .category(sopReport.getCategory())
+                    .visibility(sopReport.getVisibility())
+                    .reviewers(reviewersDto)
+                    .approver(approverDto)
+                    .author(authorDto)
+                    .versions(versions)
+                    .reads(reads.getReads())
+                    .createdAt(sopReport.getCreatedAt())
+                    .updatedAt(sopReport.getUpdatedAt())
+                    .build();
+        } catch (Exception e) {
+            log.error("Error mapping report to response DTO: {}", e.getMessage());
+            throw new CustomException(e.getMessage());
+        }
+    }
+
+    public ReportDto mapReportToReportDto(SOPReport sopReport) {
+        try {
+            StageDto authorDto = generateStageDto(sopReport.getAuthorId(), sopReport.getSopId());
+
+            List<SopVersionDto> versions = getSopVersions(sopReport.getSopId());
+
+            GetSopReadsResponse reads = analyticsClientService.getSopReads(sopReport.getSopId());
+
+            if(!reads.getSuccess()){
+                log.error("Error getting reads for sop {}", sopReport.getSopId());
+            }
+
+            return ReportDto.builder()
+                    .id(sopReport.getId())
+                    .sopId(sopReport.getSopId())
+                    .title(sopReport.getTitle())
+                    .visibility(sopReport.getVisibility())
+                    .author(authorDto)
+                    .numberOfVersions(versions.size())
+                    .reads(reads.getReads())
+                    .createdAt(sopReport.getCreatedAt())
+                    .updatedAt(sopReport.getUpdatedAt())
+                    .build();
+        } catch (Exception e) {
+            log.error("Error mapping report to report DTO: {}", e.getMessage());
+            throw new CustomException(e.getMessage());
+        }
+    }
+
+    public StageDto generateStageDto(UUID userId, String sopId) {
+
+        if(userId == null){
+            return null;
         }
 
-        // Build and return the DTO
-        return ReportResponseDto.builder()
-                .reportId(sopReport.getId())
-                .title(sopReport.getTitle())
-                .numberOfVersions(versionsCount)
-                .createdAt(sopReport.getCreatedAt())
-                .updatedAt(sopReport.getUpdatedAt())
-                .reads(sopReport.getReads())
-                .visibility(sopReport.getVisibility())
-                .author(authorName)
-                .approver(approverName)
-                .reviewers(reviewersInfo)
+        getUserInfoResponse userInfo = userInfoClientService.getUserInfo(userId.toString());
+
+        GetWorkflowStageInfoResponse stageInfo = workflowStageClientService.getWorkflowStageInfo(userId.toString(), sopId);
+
+        if(!stageInfo.getSuccess()){
+            log.error("Error getting stage info for user {} and sop {}", userId, sopId);
+        }
+
+        List<CommentDto> comments = new ArrayList<>();
+
+        for(Comments comment : stageInfo.getCommentsList()){
+            CommentDto commentDto = CommentDto.builder()
+                    .comment(comment.getComment())
+                    .createdAt(parseDate(comment.getCreatedAt()))
+                    .build();
+            comments.add(commentDto);
+        }
+
+
+        return StageDto.builder()
+                .name(userInfo.getName())
+                .profilePictureUrl(userInfo.getProfilePictureUrl())
+                .comments(comments)
                 .build();
+    }
+
+    private List<SopVersionDto> getSopVersions(String sopId) {
+        GetSopVersionsResponse versionsResponse = versionClientService.getSopVersions(sopId);
+
+        List<SopVersionDto> sopVersionDtos = new ArrayList<>();
+
+        for(SopVersion version: versionsResponse.getVersionsList()){
+            SopVersionDto sopVersionDto = SopVersionDto.builder()
+                    .versionNumber(version.getVersionNumber())
+                    .currentVersion(version.getCurrentVersion())
+                    .createdAt(parseDate(version.getCreatedAt()))
+                    .build();
+            sopVersionDtos.add(sopVersionDto);
+        }
+
+        return sopVersionDtos;
+
+    }
+
+
+    private Date parseDate(String dateStr) {
+        try {
+            return new SimpleDateFormat("EEE MMM dd HH:mm:ss zzz yyyy").parse(dateStr);
+        } catch (ParseException e) {
+            log.error("Error parsing date: {}", e.getMessage());
+            return null;
+        }
     }
 }

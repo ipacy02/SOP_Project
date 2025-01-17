@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -35,7 +36,12 @@ public class  UserService {
     private final KafkaTemplate<String, CustomUserDto> kafkaTemplate;
 
     @Transactional
-    @CacheEvict(value = "user", allEntries = true)
+    @Caching(
+           evict = {
+                     @CacheEvict(value = "user", allEntries = true),
+                     @CacheEvict(value = "departments", allEntries = true)
+           }
+    )
     public UserResponseDTO registerUser(UserRegistrationDTO registrationDTO) {
         log.info("Registering new user with email: {}", registrationDTO.getEmail());
 
