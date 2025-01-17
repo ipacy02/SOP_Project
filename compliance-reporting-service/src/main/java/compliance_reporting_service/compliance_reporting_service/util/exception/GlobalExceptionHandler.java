@@ -1,6 +1,7 @@
-package compliance_reporting_service.compliance_reporting_service.util;
+package compliance_reporting_service.compliance_reporting_service.util.exception;
 
 
+import compliance_reporting_service.compliance_reporting_service.util.Response;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ControllerAdvice;
