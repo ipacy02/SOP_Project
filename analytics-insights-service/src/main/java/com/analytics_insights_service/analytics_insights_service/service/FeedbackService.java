@@ -22,6 +22,7 @@ import userService.getUserInfoResponse;
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 
 @Service
@@ -60,6 +61,7 @@ public class FeedbackService {
 
             // Convert the incoming data to a FeedbackDto using the ObjectMapper
             FeedbackDto feedbackDto = objectMapper.readValue(data, FeedbackDto.class);
+            log.info("Converted SOP: {}", feedbackDto);
 
             // Create a new FeedbackModel and set its fields from the DTO
             FeedbackModel feedbackModel = new FeedbackModel();
@@ -164,7 +166,6 @@ public class FeedbackService {
     }
 
 
-
     /**
      * Get all feedbacks for a specific SOP
      */
@@ -173,14 +174,19 @@ public class FeedbackService {
             // Retrieve the list of feedbacks for the given sopId
             List<FeedbackModel> feedbacks = feedbackRepository.findBySopId(sopId);
 
-            if (feedbacks.isEmpty()) {
-                // If no feedbacks are found, return a Not Found response
-                ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("No feedbacks found for the given SOP ID", null);
-                return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
+            // Filter out feedbacks with null content
+            List<FeedbackModel> filteredFeedbacks = feedbacks.stream()
+                    .filter(feedback -> feedback.getContent() != null)
+                    .collect(Collectors.toList());
+
+            if (filteredFeedbacks.isEmpty()) {
+                // If no feedbacks with valid content are found, return a Not Found response
+                ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("No feedbacks On This SOP", null);
+                return new ResponseEntity<>(response, HttpStatus.OK);
             }
 
-            // Return success response with the list of feedbacks
-            ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("Feedbacks retrieved successfully", feedbacks);
+            // Return success response with the filtered list of feedbacks
+            ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("Feedbacks retrieved successfully", filteredFeedbacks);
             return new ResponseEntity<>(response, HttpStatus.OK);
         } catch (Exception e) {
             // Handle any unexpected errors and return Internal Server Error response
