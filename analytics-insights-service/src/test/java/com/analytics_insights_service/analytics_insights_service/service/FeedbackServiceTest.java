@@ -106,7 +106,7 @@ class FeedbackServiceTest {
     }
 
     @Test
-    void getFeedbacksBySopId_Success() {
+    void getFeedbacksBySopId_Success() throws InterruptedException {
         // Arrange
         List<FeedbackModel> feedbackList = Collections.singletonList(mockFeedback);
         when(feedbackRepository.findBySopId(testSopId)).thenReturn(feedbackList);
@@ -123,7 +123,7 @@ class FeedbackServiceTest {
     }
 
     @Test
-    void getFeedbacksBySopId_NotFound() {
+    void getFeedbacksBySopId_NotFound() throws InterruptedException {
         // Arrange
         when(feedbackRepository.findBySopId(testSopId)).thenReturn(new ArrayList<>());
 
@@ -134,6 +134,24 @@ class FeedbackServiceTest {
         // Assert
         assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
         assertEquals("No feedbacks found for the given SOP ID", response.getBody().getMessage());
+    }
+
+    @Test
+    void getFeedbacksBySopId_WithRetry() throws InterruptedException {
+        // Arrange
+        when(feedbackRepository.findBySopId(testSopId))
+                .thenReturn(new ArrayList<>())  // First attempt returns empty
+                .thenReturn(Collections.singletonList(mockFeedback));  // Second attempt succeeds
+
+        // Act
+        ResponseEntity<ApiResponse<List<FeedbackModel>>> response =
+                feedbackService.getFeedbacksBySopId(testSopId);
+
+        // Assert
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertNotNull(response.getBody());
+        assertEquals("Feedbacks retrieved successfully", response.getBody().getMessage());
+        verify(feedbackRepository, times(2)).findBySopId(testSopId);
     }
 
     @Test
@@ -149,6 +167,20 @@ class FeedbackServiceTest {
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertEquals("Feedback retrieved successfully", response.getBody().getMessage());
         assertNotNull(response.getBody().getData());
+    }
+
+    @Test
+    void getFeedbackById_NotFound() {
+        // Arrange
+        when(feedbackRepository.findById(mockFeedback.getId())).thenReturn(Optional.empty());
+
+        // Act
+        ResponseEntity<ApiResponse<FeedbackModel>> response =
+                feedbackService.getFeedbackById(mockFeedback.getId());
+
+        // Assert
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertTrue(response.getBody().getMessage().contains("Feedback not found"));
     }
 
     @Test
@@ -202,6 +234,21 @@ class FeedbackServiceTest {
     }
 
     @Test
+    void updateFeedbackById_NotFound() {
+        // Arrange
+        when(feedbackRepository.findById(mockFeedback.getId())).thenReturn(Optional.empty());
+        FeedbackModel updatedFeedback = new FeedbackModel();
+
+        // Act
+        ResponseEntity<ApiResponse<FeedbackModel>> response =
+                feedbackService.updateFeedbackById(mockFeedback.getId(), updatedFeedback);
+
+        // Assert
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertTrue(response.getBody().getMessage().contains("does not exist"));
+    }
+
+    @Test
     void deleteFeedbackById_Success() {
         // Arrange
         when(request.getHeader("X-User-Role")).thenReturn("HOD");
@@ -233,6 +280,21 @@ class FeedbackServiceTest {
     }
 
     @Test
+    void deleteFeedbackById_NotFound() {
+        // Arrange
+        when(request.getHeader("X-User-Role")).thenReturn("HOD");
+        when(feedbackRepository.findById(mockFeedback.getId())).thenReturn(Optional.empty());
+
+        // Act
+        ResponseEntity<ApiResponse<Void>> response =
+                feedbackService.deleteFeedbackById(mockFeedback.getId(), request);
+
+        // Assert
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+        assertTrue(response.getBody().getMessage().contains("does not exist"));
+    }
+
+    @Test
     void FeedbackCreatedListener_Success() throws Exception {
         // Arrange
         String jsonData = "{\"id\":\"test-id\",\"title\":\"Test Title\"}";
@@ -243,6 +305,7 @@ class FeedbackServiceTest {
         ObjectMapper realMapper = new ObjectMapper();
         when(objectMapper.readValue(jsonData, FeedbackDto.class)).thenReturn(dto);
         when(feedbackRepository.save(any(FeedbackModel.class))).thenReturn(mockFeedback);
+        when(feedbackRepository.findById(any())).thenReturn(Optional.of(mockFeedback));
 
         // Act
         feedbackService.FeedbackCreatedListener(jsonData);
