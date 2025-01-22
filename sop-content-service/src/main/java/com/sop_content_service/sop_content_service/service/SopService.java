@@ -101,7 +101,7 @@ public class SopService {
     public List<SOPResponseDto>  getSops(UUID departmentId,String role, UUID userId) {
         log.info("Getting SOPs with departmentId: {}", departmentId);
 
-        List<Sop> sops = "HOD".equals(role) ? sopRepository.findAccessibleSops(departmentId,userId) : sopRepository.findDepartmentSops(departmentId);
+        List<Sop> sops = "HOD".equals(role) ? sopRepository.findDepartmentSops(departmentId) : sopRepository.findAccessibleSops(departmentId,userId);
 
         List<SOPResponseDto> formattedSops = new ArrayList<>();
 
