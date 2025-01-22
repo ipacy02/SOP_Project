@@ -18,6 +18,7 @@ public class SOPReport {
     private String title;
     private String visibility;
     private String category;
+    private UUID departmentId;
     private Date createdAt;
     private Date updatedAt;
 
