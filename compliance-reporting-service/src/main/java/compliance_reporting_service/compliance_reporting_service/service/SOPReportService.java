@@ -98,6 +98,7 @@ public class SOPReportService {
         sopReport.setSopId(sopDto.getId());
         sopReport.setTitle(sopDto.getTitle() != null ? sopDto.getTitle().trim() : "Untitled SOP");
         sopReport.setVisibility(sopDto.getVisibility());
+        sopReport.setDepartmentId(sopDto.getDepartmentId());
         sopReport.setCreatedAt(sopDto.getCreatedAt());
         sopReport.setCategory(sopDto.getCategory());
         sopReport.setUpdatedAt(sopDto.getUpdatedAt());
@@ -107,8 +108,11 @@ public class SOPReportService {
         return sopReport;
     }
 
-    public List<ReportDto> findAll() {
-        List<SOPReport> sopReports = repository.findAllByOrderByCreatedAtDesc();
+    public List<ReportDto> getReport(UUID departmentId, String role) {
+        List<SOPReport> sopReports = ("admin".equalsIgnoreCase(role) || "audit".equalsIgnoreCase(role))
+                ? repository.findAllByOrderByCreatedAtDesc()
+                : repository.findAllByDepartmentIdOrderByCreatedAtDesc(departmentId);
+
         List<ReportDto> reportResponseDtos = new ArrayList<>();
 
         for (SOPReport report : sopReports) {

@@ -112,7 +112,7 @@ public class AnalyticsService {
 
                 // Only process SOPs within our date range
                 if (sopDateTime.isAfter(startDate) && sopDateTime.isBefore(endDate.plusDays(1))) {
-                    String monthKey = sopDateTime.format(DateTimeFormatter.ofPattern("MMM"));
+                    String monthKey = sopDateTime.format(formatter);
                     StatusCountDto monthCount = monthlyCountsMap.get(monthKey);
 
                     if (monthCount != null) {
