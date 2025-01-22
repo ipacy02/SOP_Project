@@ -2,6 +2,7 @@ package com.analytics_insights_service.analytics_insights_service.service;
 
 import com.analytics_insights_service.analytics_insights_service.dto.ApiResponse;
 import com.analytics_insights_service.analytics_insights_service.dto.FeedbackDto;
+import com.analytics_insights_service.analytics_insights_service.exception.SopNotFoundException;
 import com.analytics_insights_service.analytics_insights_service.model.FeedbackModel;
 import com.analytics_insights_service.analytics_insights_service.repository.FeedbackRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -16,16 +17,20 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import userService.getUserInfoResponse;
 
 import java.util.Date;
 import java.util.List;
 import java.util.Optional;
+import java.util.stream.Collectors;
+
 
 @Service
 public class FeedbackService {
+
     private static final Logger log = LoggerFactory.getLogger(FeedbackService.class);
+
+
     private final FeedbackRepository feedbackRepository;
     private final UserClientService userClientService;
 
@@ -35,6 +40,7 @@ public class FeedbackService {
         this.userClientService = userClientService;
     }
 
+    // Method to fetch user information by user ID
     private getUserInfoResponse fetchUserInfo(String userId) {
         return userClientService.getUserInfo(userId);
     }
@@ -43,95 +49,50 @@ public class FeedbackService {
             topics = "sop-created",
             groupId = "analytics-insights-service"
     )
+
+    /**
+     * Consumer method for the Kafka topic sop-created
+     */
     public void FeedbackCreatedListener(String data) throws JsonProcessingException {
         log.info("Received SOP created event: {}", data);
         try {
             ObjectMapper objectMapper = new ObjectMapper();
             objectMapper.configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
+            // Convert the incoming data to a FeedbackDto using the ObjectMapper
             FeedbackDto feedbackDto = objectMapper.readValue(data, FeedbackDto.class);
+            log.info("Converted SOP: {}", feedbackDto);
 
+            // Create a new FeedbackModel and set its fields from the DTO
             FeedbackModel feedbackModel = new FeedbackModel();
             feedbackModel.setId(new ObjectId().toString());
             feedbackModel.setSopId(feedbackDto.getId());
             feedbackModel.setTitle(feedbackDto.getTitle());
-            feedbackModel.setTimestamp(new Date());
 
-            FeedbackModel savedModel = feedbackRepository.save(feedbackModel);
-
-            // Verify the save was successful
-            Optional<FeedbackModel> verifiedSave = feedbackRepository.findById(savedModel.getId());
-            if (!verifiedSave.isPresent()) {
-                log.error("Failed to verify saved feedback with id: {}", savedModel.getId());
-                throw new RuntimeException("Failed to verify feedback save");
-            }
-
-            log.info("Saved and verified Feedback model with timestamp: {}", feedbackModel.getTimestamp());
+            // Save the model to the database
+            feedbackRepository.save(feedbackModel);
+            log.info("Saved Feedback model: {}", feedbackModel);
         } catch (Exception e) {
             log.error("Error processing SOP created event: {}", e.getMessage(), e);
-            throw e;
         }
     }
 
-    @Transactional
-    public ResponseEntity<ApiResponse<List<FeedbackModel>>> getFeedbacksBySopId(String sopId) throws InterruptedException {
-        log.info("Fetching feedbacks for sopId: {}", sopId);
-        int maxRetries = 3;
-        int retryDelayMs = 1000;
 
-        for (int i = 0; i < maxRetries; i++) {
-            try {
-                List<FeedbackModel> feedbacks = feedbackRepository.findBySopId(sopId);
-
-                // Fix any feedbacks with incorrect timestamps
-                boolean needsUpdate = false;
-                for (FeedbackModel feedback : feedbacks) {
-                    if (feedback.getTimestamp() == null ||
-                            feedback.getTimestamp().getYear() + 1900 <= 1970) {
-                        feedback.setTimestamp(new Date());
-                        needsUpdate = true;
-                    }
-                }
-
-                if (needsUpdate) {
-                    feedbacks = feedbackRepository.saveAll(feedbacks);
-                }
-
-                if (!feedbacks.isEmpty()) {
-                    log.info("Found {} feedbacks for sopId: {}", feedbacks.size(), sopId);
-                    ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("Feedbacks retrieved successfully", feedbacks);
-                    return new ResponseEntity<>(response, HttpStatus.OK);
-                }
-
-                if (i < maxRetries - 1) {
-                    log.info("No feedbacks found for sopId: {}. Retry attempt {}/{}", sopId, i + 1, maxRetries);
-                    Thread.sleep(retryDelayMs);
-                }
-
-            } catch (Exception e) {
-                log.error("Error on retry {} fetching feedbacks: ", i + 1, e);
-                if (i == maxRetries - 1) {
-                    throw e;
-                }
-            }
-        }
-
-        ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("No feedbacks found for the given SOP ID", null);
-        return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
-    }
-
-    @Transactional
+    /**
+     * Create feedback based on sopId
+     */
     public ResponseEntity<ApiResponse<FeedbackModel>> createFeedback(String sopId, FeedbackModel feedbackModel, HttpServletRequest request) {
         String userId = request.getHeader("X-User-Id");
         String userRole = request.getHeader("X-User-Role");
         String departmentId = request.getHeader("X-Department-Id");
-        log.info("Creating feedback for sopId: {} with departmentId: {}", sopId, departmentId);
+        log.info("departmentId: {}", departmentId);
 
         if (userId == null || userId.isEmpty()) {
             ApiResponse<FeedbackModel> response = new ApiResponse<>("User ID header is missing", null);
             return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
         }
 
+        // Check if the user role is HOD and return a response if it is
         if ("HOD".equalsIgnoreCase(userRole)) {
             ApiResponse<FeedbackModel> response = new ApiResponse<>("HoD cannot add feedback", null);
             return new ResponseEntity<>(response, HttpStatus.FORBIDDEN);
@@ -152,217 +113,219 @@ public class FeedbackService {
                         .anyMatch(feedback -> userName != null && userName.equals(feedback.getUserName()));
 
                 if (userFeedbackExists) {
-                    ApiResponse<FeedbackModel> response = new ApiResponse<>("You cannot add feedback twice on this SOP. Please update your existing feedback.", null);
-                    return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+                    Optional<FeedbackModel> existingFeedbackOptional = existingFeedbacks.stream()
+                            .filter(feedback -> userName != null && userName.equals(feedback.getUserName()))
+                            .findFirst();
+
+                    if (existingFeedbackOptional.isPresent()) {
+                        // User has already added feedback for this SOP
+                        ApiResponse<FeedbackModel> response = new ApiResponse<>("You cannot add feedback twice on this SOP. Please update your existing feedback.", null);
+                        return new ResponseEntity<>(response, HttpStatus.BAD_REQUEST);
+                    }
+                } else {
+                    FeedbackModel newFeedback = new FeedbackModel();
+                    newFeedback.setSopId(sopId);
+                    newFeedback.setTitle(
+                            !existingFeedbacks.isEmpty() ? existingFeedbacks.get(0).getTitle() : feedbackModel.getTitle()
+                    );
+                    newFeedback.setUserName(userName);
+                    newFeedback.setRole(userRole);
+                    newFeedback.setProfilePic(profilePic);
+                    newFeedback.setDepartmentName(departmentName);
+                    newFeedback.setContent(feedbackModel.getContent());
+                    newFeedback.setTimestamp(new Date());
+
+                    FeedbackModel savedFeedback = feedbackRepository.save(newFeedback);
+                    deleteNullFeedbacks(sopId);
+                    ApiResponse<FeedbackModel> response = new ApiResponse<>("New feedback created successfully", savedFeedback);
+                    return new ResponseEntity<>(response, HttpStatus.CREATED);
                 }
-
-                FeedbackModel newFeedback = new FeedbackModel();
-                newFeedback.setSopId(sopId);
-                newFeedback.setTitle(!existingFeedbacks.isEmpty() ? existingFeedbacks.get(0).getTitle() : feedbackModel.getTitle());
-                newFeedback.setUserName(userName);
-                newFeedback.setRole(userRole);
-                newFeedback.setProfilePic(profilePic);
-                newFeedback.setDepartmentName(departmentName);
-                newFeedback.setContent(feedbackModel.getContent());
-                newFeedback.setTimestamp(new Date());
-
-                FeedbackModel savedFeedback = feedbackRepository.save(newFeedback);
-                log.info("Successfully created feedback with id: {}", savedFeedback.getId());
-
-                deleteNullFeedbacks(sopId);
-
-                ApiResponse<FeedbackModel> response = new ApiResponse<>("New feedback created successfully", savedFeedback);
-                return new ResponseEntity<>(response, HttpStatus.CREATED);
+            } else {
+                ApiResponse<FeedbackModel> response = new ApiResponse<>("SOP ID does not exist", null);
+                return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
             }
-
-            ApiResponse<FeedbackModel> response = new ApiResponse<>("SOP ID does not exist", null);
-            return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
         } catch (Exception e) {
             log.error("Error creating feedback: ", e);
             ApiResponse<FeedbackModel> response = new ApiResponse<>("Failed to create feedback: " + e.getMessage(), null);
             return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
         }
-    }
 
-    @Transactional
-    public ResponseEntity<ApiResponse<FeedbackModel>> getFeedbackById(String feedbackId) {
-        log.info("Fetching feedback with id: {}", feedbackId);
-        try {
-            Optional<FeedbackModel> feedbackOpt = feedbackRepository.findById(feedbackId);
-
-            if (feedbackOpt.isPresent()) {
-                FeedbackModel feedback = feedbackOpt.get();
-                validateAndFixTimestamp(feedback);
-                feedback = feedbackRepository.save(feedback);
-
-                log.info("Successfully retrieved feedback with id: {}", feedbackId);
-                ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback retrieved successfully", feedback);
-                return new ResponseEntity<>(response, HttpStatus.OK);
-            }
-
-            ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback not found with ID: " + feedbackId, null);
-            return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
-        } catch (Exception e) {
-            log.error("Error retrieving feedback: ", e);
-            ApiResponse<FeedbackModel> response = new ApiResponse<>("Failed to retrieve feedback: " + e.getMessage(), null);
-            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-    }
-
-    @Transactional
-    public ResponseEntity<ApiResponse<FeedbackModel>> addResponse(String feedbackId, String response, HttpServletRequest request) {
-        log.info("Adding response to feedback with id: {}", feedbackId);
-        try {
-            String userRole = request.getHeader("X-User-Role");
-
-            if (!"HOD".equalsIgnoreCase(userRole)) {
-                ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Only HOD can add a response to this feedback", null);
-                return new ResponseEntity<>(apiResponse, HttpStatus.FORBIDDEN);
-            }
-
-            Optional<FeedbackModel> feedbackOpt = feedbackRepository.findById(feedbackId);
-
-            if (feedbackOpt.isPresent()) {
-                FeedbackModel feedback = feedbackOpt.get();
-                feedback.setResponse(response);
-                validateAndFixTimestamp(feedback);
-
-                FeedbackModel updatedFeedback = feedbackRepository.save(feedback);
-                log.info("Successfully added response to feedback with id: {}", feedbackId);
-
-                ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Response added successfully", updatedFeedback);
-                return new ResponseEntity<>(apiResponse, HttpStatus.OK);
-            }
-
-            ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Feedback not found with ID: " + feedbackId, null);
-            return new ResponseEntity<>(apiResponse, HttpStatus.NOT_FOUND);
-        } catch (Exception e) {
-            log.error("Error adding response to feedback: ", e);
-            ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Failed to add response: " + e.getMessage(), null);
-            return new ResponseEntity<>(apiResponse, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-    }
-
-    @Transactional
-    public ResponseEntity<ApiResponse<Void>> deleteFeedbackById(String feedbackId, HttpServletRequest request) {
-        log.info("Attempting to delete feedback with id: {}", feedbackId);
-        try {
-            String userRole = request.getHeader("X-User-Role");
-            log.info("User role: {}", userRole);
-
-            if (!"HOD".equalsIgnoreCase(userRole)) {
-                ApiResponse<Void> apiResponse = new ApiResponse<>("Only HOD can delete this feedback", null);
-                return new ResponseEntity<>(apiResponse, HttpStatus.FORBIDDEN);
-            }
-
-            Optional<FeedbackModel> feedbackOpt = feedbackRepository.findById(feedbackId);
-
-            if (feedbackOpt.isPresent()) {
-                feedbackRepository.delete(feedbackOpt.get());
-                log.info("Successfully deleted feedback with id: {}", feedbackId);
-
-                ApiResponse<Void> response = new ApiResponse<>("Feedback deleted successfully", null);
-                return new ResponseEntity<>(response, HttpStatus.OK);
-            }
-
-            ApiResponse<Void> response = new ApiResponse<>("Feedback with ID " + feedbackId + " does not exist", null);
-            return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
-        } catch (Exception e) {
-            log.error("Error deleting feedback: ", e);
-            ApiResponse<Void> response = new ApiResponse<>("Failed to delete feedback: " + e.getMessage(), null);
-            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
-    }
-
-    @Transactional
-    public ResponseEntity<ApiResponse<FeedbackModel>> updateFeedbackById(String feedbackId, FeedbackModel feedbackModel) {
-        log.info("Updating feedback with ID: {}", feedbackId);
-        log.info("Incoming feedback content: {}", feedbackModel.getContent());
-
-        try {
-            Optional<FeedbackModel> existingFeedbackOpt = feedbackRepository.findById(feedbackId);
-
-            if (existingFeedbackOpt.isPresent()) {
-                FeedbackModel existingFeedback = existingFeedbackOpt.get();
-                existingFeedback.setContent(feedbackModel.getContent());
-                existingFeedback.setTimestamp(new Date());  // Update timestamp on modification
-
-                FeedbackModel updatedFeedback = feedbackRepository.save(existingFeedback);
-                log.info("Successfully updated feedback with id: {}", feedbackId);
-
-                ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback updated successfully", updatedFeedback);
-                return new ResponseEntity<>(response, HttpStatus.OK);
-            }
-
-            ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback with ID " + feedbackId + " does not exist", null);
-            return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
-        } catch (Exception e) {
-            log.error("Error updating feedback: ", e);
-            ApiResponse<FeedbackModel> response = new ApiResponse<>("Failed to update feedback: " + e.getMessage(), null);
-            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
-        }
+        // Add a default return statement as a fallback
+        ApiResponse<FeedbackModel> response = new ApiResponse<>("Unexpected error occurred", null);
+        return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
     }
 
     /**
      * Delete feedbacks with null content
      */
     private void deleteNullFeedbacks(String sopId) {
-        log.info("Checking for null feedbacks for sopId: {}", sopId);
+        List<FeedbackModel> feedbacks = feedbackRepository.findBySopId(sopId);
+        feedbacks.stream()
+                .filter(feedback -> feedback.getContent() == null || feedback.getContent().isEmpty())
+                .forEach(feedbackRepository::delete);
+    }
+
+
+    /**
+     * Get all feedbacks for a specific SOP
+     */
+    public ResponseEntity<ApiResponse<List<FeedbackModel>>> getFeedbacksBySopId(String sopId) {
         try {
+            // Retrieve the list of feedbacks for the given sopId
             List<FeedbackModel> feedbacks = feedbackRepository.findBySopId(sopId);
-            int deletedCount = 0;
 
-            for (FeedbackModel feedback : feedbacks) {
-                if (feedback.getContent() == null || feedback.getContent().isEmpty()) {
-                    feedbackRepository.delete(feedback);
-                    deletedCount++;
-                }
+            // Filter out feedbacks with null content
+            List<FeedbackModel> filteredFeedbacks = feedbacks.stream()
+                    .filter(feedback -> feedback.getContent() != null)
+                    .collect(Collectors.toList());
+
+            if (filteredFeedbacks.isEmpty()) {
+                // If no feedbacks with valid content are found, return a Not Found response
+                ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("No feedbacks On This SOP", null);
+                return new ResponseEntity<>(response, HttpStatus.OK);
             }
 
-            if (deletedCount > 0) {
-                log.info("Deleted {} null feedbacks for sopId: {}", deletedCount, sopId);
-            }
+            // Return success response with the filtered list of feedbacks
+            ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("Feedbacks retrieved successfully", filteredFeedbacks);
+            return new ResponseEntity<>(response, HttpStatus.OK);
         } catch (Exception e) {
-            log.error("Error while deleting null feedbacks for sopId {}: {}", sopId, e.getMessage());
+            // Handle any unexpected errors and return Internal Server Error response
+            ApiResponse<List<FeedbackModel>> response = new ApiResponse<>("Failed to retrieve feedbacks for SOP ID: " + sopId, null);
+            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
         }
     }
 
     /**
-     * Utility method to validate and fix timestamp if needed
+     * Get specific feedback By feedbackId
      */
-    private void validateAndFixTimestamp(FeedbackModel feedback) {
-        if (feedback.getTimestamp() == null ||
-                feedback.getTimestamp().getYear() + 1900 <= 1970) {
+    public ResponseEntity<ApiResponse<FeedbackModel>> getFeedbackById(String feedbackId) {
+        try {
+            // Fetch feedback by ID
+            FeedbackModel feedback = feedbackRepository.findById(feedbackId)
+                    .orElse(null);
+
+            // If no feedback is found, return a 404 response
+            if (feedback == null) {
+                ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback not found with ID: " + feedbackId, null);
+                return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
+            }
+
+            // Return a success response if feedback is found
+            ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback retrieved successfully", feedback);
+            return new ResponseEntity<>(response, HttpStatus.OK);
+        } catch (Exception e) {
+            // Return a 500 response for other errors
+            ApiResponse<FeedbackModel> response = new ApiResponse<>("Failed to retrieve feedback: " + e.getMessage(), null);
+            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Add response to feedback
+     */
+    public ResponseEntity<ApiResponse<FeedbackModel>> addResponse(String feedbackId, String response, HttpServletRequest request) {
+        try {
+            String userRole = request.getHeader("X-User-Role");
+
+            // Check if the user role is not HOD
+            if (!"HOD".equalsIgnoreCase(userRole)) {
+                ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Only HOD can add a response to this feedback", null);
+                return new ResponseEntity<>(apiResponse, HttpStatus.FORBIDDEN);
+            }
+
+            // Fetch feedback by ID
+            FeedbackModel feedback = feedbackRepository.findById(feedbackId)
+                    .orElse(null);
+
+            // If no feedback is found, return a 404 response
+            if (feedback == null) {
+                ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Feedback not found with ID: " + feedbackId, null);
+                return new ResponseEntity<>(apiResponse, HttpStatus.NOT_FOUND);
+            }
+
+            // Set the new response field
+            feedback.setResponse(response);
+
+            // Save the updated feedback back to the database
+            FeedbackModel updatedFeedback = feedbackRepository.save(feedback);
+
+            // Create a success response
+            ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Response added successfully", updatedFeedback);
+            return new ResponseEntity<>(apiResponse, HttpStatus.OK);
+        } catch (Exception e) {
+            // Return a 500 response for other errors
+            ApiResponse<FeedbackModel> apiResponse = new ApiResponse<>("Failed to add response: " + e.getMessage(), null);
+            return new ResponseEntity<>(apiResponse, HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Delete feedback by ID
+     */
+    public ResponseEntity<ApiResponse<Void>> deleteFeedbackById(String feedbackId, HttpServletRequest request) {
+        try {
+            String userRole = request.getHeader("X-User-Role");
+            log.info("User role: {}", userRole);
+
+            // Check if the user role is not HOD
+            if (!"HOD".equalsIgnoreCase(userRole)) {
+                ApiResponse<Void> apiResponse = new ApiResponse<>("Only HOD can delete this feedback", null);
+                return new ResponseEntity<>(apiResponse, HttpStatus.FORBIDDEN);
+            }
+
+            // Check if feedback exists
+            FeedbackModel feedback = feedbackRepository.findById(feedbackId)
+                    .orElse(null);
+
+            if (feedback == null) {
+                ApiResponse<Void> response = new ApiResponse<>("Feedback with ID " + feedbackId + " does not exist", null);
+                return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
+            }
+
+            // Delete feedback
+            feedbackRepository.delete(feedback);
+
+            ApiResponse<Void> response = new ApiResponse<>("Feedback deleted successfully", null);
+            return new ResponseEntity<>(response, HttpStatus.OK);
+
+        } catch (Exception e) {
+            ApiResponse<Void> response = new ApiResponse<>("Failed to delete feedback: " + e.getMessage(), null);
+            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Update feedback by ID
+     */
+    public ResponseEntity<ApiResponse<FeedbackModel>> updateFeedbackById(String feedbackId, FeedbackModel feedbackModel) {
+        try {
+            log.info("Updating feedback with ID: {}", feedbackId);
+            log.info("Incoming feedback content: {}", feedbackModel.getContent());
+            // Check if feedback exists
+            FeedbackModel feedback = feedbackRepository.findById(feedbackId)
+                    .orElse(null);
+
+            if (feedback == null) {
+                ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback with ID " + feedbackId + " does not exist", null);
+                return new ResponseEntity<>(response, HttpStatus.NOT_FOUND);
+            }
+
+            // Update feedback
+            feedback.setContent(feedbackModel.getContent());
             feedback.setTimestamp(new Date());
-            log.info("Fixed invalid timestamp for feedback id: {}", feedback.getId());
-        }
-    }
 
-    /**
-     * Batch update timestamps for all feedbacks in a given SOP
-     */
-    @Transactional
-    public void updateAllTimestampsForSop(String sopId) {
-        log.info("Batch updating timestamps for sopId: {}", sopId);
-        try {
-            List<FeedbackModel> feedbacks = feedbackRepository.findBySopId(sopId);
-            boolean needsUpdate = false;
+            FeedbackModel updatedFeedback = feedbackRepository.save(feedback);
 
-            for (FeedbackModel feedback : feedbacks) {
-                if (feedback.getTimestamp() == null ||
-                        feedback.getTimestamp().getYear() + 1900 <= 1970) {
-                    feedback.setTimestamp(new Date());
-                    needsUpdate = true;
-                }
-            }
+            ApiResponse<FeedbackModel> response = new ApiResponse<>("Feedback updated successfully", updatedFeedback);
+            return new ResponseEntity<>(response, HttpStatus.OK);
 
-            if (needsUpdate) {
-                feedbackRepository.saveAll(feedbacks);
-                log.info("Successfully updated timestamps for sopId: {}", sopId);
-            }
         } catch (Exception e) {
-            log.error("Error updating timestamps for sopId {}: {}", sopId, e.getMessage());
-            throw new RuntimeException("Failed to update timestamps", e);
+            ApiResponse<FeedbackModel> response = new ApiResponse<>("Failed to update feedback: " + e.getMessage(), null);
+            return new ResponseEntity<>(response, HttpStatus.INTERNAL_SERVER_ERROR);
         }
+
+
+
+
     }
 }
