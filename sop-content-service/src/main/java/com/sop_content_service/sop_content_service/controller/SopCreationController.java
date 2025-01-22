@@ -61,8 +61,10 @@ public class SopCreationController {
     public ResponseEntity<ApiResponse<List<SOPResponseDto>>> getSops(HttpServletRequest request) {
 
         String departmentId = request.getHeader("X-Department-Id");
+        UUID userId =UUID.fromString(request.getHeader("X-User-Id")) ;
+        String role = request.getHeader("X-User-Role");
 
-        List<SOPResponseDto> sops = sopService.getSops(UUID.fromString(departmentId));
+        List<SOPResponseDto> sops = sopService.getSops(UUID.fromString(departmentId),role,userId);
         ApiResponse<List<SOPResponseDto>> response = new ApiResponse<>("Fetched all SOPs successfully.", sops);
         return ResponseEntity.status(HttpStatus.OK).body(response);
 

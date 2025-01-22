@@ -10,7 +10,6 @@ import com.user_management_service.user_management_service.validation.PasswordVa
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.CacheEvict;
-import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
 import org.springframework.cache.annotation.Caching;
 import org.springframework.kafka.core.KafkaTemplate;
@@ -119,7 +118,7 @@ public class  UserService {
     }
 
     @Transactional
-    @CachePut(value = "user", key = "#id")
+    @CacheEvict(value = "user", key = "#id")
     public UserResponseDTO updateUser(UUID id, UserUpdateDTO updateDTO) {
         log.info("Updating user with ID: {}", id);
 
