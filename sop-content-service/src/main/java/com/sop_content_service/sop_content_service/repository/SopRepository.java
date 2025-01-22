@@ -23,8 +23,8 @@ public interface SopRepository extends MongoRepository<Sop, String> {
             "        ]} " +
             "    ]}, " +
             "    { '$or': [ " +
-            "        { 'authorId': ?1 }, " +
-            "        { 'approverId': ?1 }, " +
+            "        { 'author': ?1 }, " +
+            "        { 'approver': ?1 }, " +
             "        { 'reviewers': ?1 } " +
             "    ]} " +
             "] }",
