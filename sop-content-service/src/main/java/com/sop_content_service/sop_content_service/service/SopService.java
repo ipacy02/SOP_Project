@@ -1,7 +1,6 @@
 package com.sop_content_service.sop_content_service.service;
 
 import analyticsService.GetSopReadsResponse;
-import com.amazonaws.services.s3.AmazonS3;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.sop_content_service.sop_content_service.dto.*;
 import com.sop_content_service.sop_content_service.enums.ApprovalStatus;
@@ -15,7 +14,6 @@ import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
@@ -100,10 +98,10 @@ public class SopService {
 
 
     // public get sops getting
-    public List<SOPResponseDto>  getSops(UUID departmentId){
+    public List<SOPResponseDto>  getSops(UUID departmentId,String role, UUID userId) {
         log.info("Getting SOPs with departmentId: {}", departmentId);
 
-        List<Sop> sops = sopRepository.findByDepartmentIdOrVisibilityOrderByCreatedAtDesc(departmentId, Visibility.PUBLIC);
+        List<Sop> sops = "HOD".equals(role) ? sopRepository.findAccessibleSops(departmentId,userId) : sopRepository.findDepartmentSops(departmentId);
 
         List<SOPResponseDto> formattedSops = new ArrayList<>();
 

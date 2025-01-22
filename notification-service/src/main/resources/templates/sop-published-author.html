@@ -124,7 +124,7 @@
             <p th:text="'Dear ' + ${name} + ','"></p><br>
             <p th:text="'You have published The SOP ' + ${title} + ' you authored.'"></p>
             <p>hit the below button to view the SOP.</p><br>
-            <a th:href="${frontendUrl} + '/verify-email/' + ${token}" class="button">View SOP</a><br><br>
+            <a th:href="${frontendUrl} + '/author/sop-details/' + ${sopId}" class="button">View SOP</a><br><br>
             <p>Best regards,</p>
             <p>The Team</p>
         </div>
@@ -135,9 +135,9 @@
                 <a href="#" aria-label="Twitter">🐦</a>
                 <a href="#" aria-label="Instagram">📸</a>
             </div>
-            <div class="address">114 San Francisco Bay</div>
-            <div class="address">USA</div>
-            <div class="address">iijra@gmail.com</div>
+            <div class="address">kk30ST Kigali</div>
+            <div class="address">Rwanda</div>
+            <div class="address">amalitechsop@gmail.com</div>
             <div class="address">+1 468 4778474738</div>
         </footer>
     </div>
