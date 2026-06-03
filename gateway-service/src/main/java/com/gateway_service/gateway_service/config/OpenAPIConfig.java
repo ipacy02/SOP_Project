@@ -13,7 +13,7 @@ public class OpenAPIConfig {
     @Value("${spring.application.name}")
     private String applicationName;
 
-    @Bean
+    @Bean //to create OpenAPI Object
     public OpenAPI customOpenAPI() {
         return new OpenAPI()
                 .info(new Info()
@@ -22,6 +22,6 @@ public class OpenAPIConfig {
                         .description("API Documentation for " + applicationName)
                         .contact(new Contact()
                                 .name("Your Name")
-                                .email("your.email@example.com")));
+                                .email("your.email@example.com"))); // for contact purpose
     }
 }

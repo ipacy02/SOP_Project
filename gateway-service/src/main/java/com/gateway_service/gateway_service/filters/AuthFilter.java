@@ -1,3 +1,6 @@
+//this class every request must pass through this one
+
+
 package com.gateway_service.gateway_service.filters;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -93,7 +96,7 @@ public class AuthFilter extends AbstractGatewayFilterFactory<AuthFilter.Config> 
 
             // Create modified request with additional headers
             ServerHttpRequest modifiedRequest = enrichRequestWithHeaders(request, token, requestId);
-            return chain.filter(exchange.mutate().request(modifiedRequest).build());
+            return chain.filter(exchange.mutate().request(modifiedRequest).build());//next filter -> microservice
 
         } catch (Exception e) {
             log.error("Error processing authentication for request [{}]", requestId, e);
@@ -102,7 +105,7 @@ public class AuthFilter extends AbstractGatewayFilterFactory<AuthFilter.Config> 
         }
     }
 
-    private ServerHttpRequest enrichRequestWithHeaders(ServerHttpRequest request, String token, String requestId) {
+    private ServerHttpRequest enrichRequestWithHeaders(ServerHttpRequest request, String token, String requestId) { //add user info header
         ServerHttpRequest.Builder builder = request.mutate()
                 .header("X-User-Id", jwtUtils.extractUserId(token))
                 .header("X-Token-Type", jwtUtils.extractTokenType(token))
